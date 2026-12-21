@@ -737,7 +737,7 @@ function resolveSimultaneousMarch(W, movers, piecesOf) {
   const cells = W.cells;
   // \u6301\u3061\u4E0A\u3052\u305F\u99D2\u3092\u300C\u8ECD\u30FB\u99D2\u30FB\u884C\u304D\u5148\u300D\u306E3\u3064\u306E\u914D\u5217\u3067\u6301\u3064\u3002\u99D2\u30091\u679A\u3054\u3068\u306B\u30AA\u30D6\u30B8\u30A7\u30AF\u30C8\u3084\u914D\u5217\u3092\u4F5C\u3089\u306A\u3044\u3002
   // (15\u79D2\u3054\u3068\u306E\u4E00\u6589\u9032\u8ECD\u3067\u306F\u76E4\u4E0A\u306E\u7D041\u4E07\u679A\u304C\u4E00\u5EA6\u306B\u52D5\u304F\u306E\u3067\u3001\u3053\u3053\u306E\u5272\u308A\u5F53\u3066\u304C\u305D\u306E\u307E\u307E\u56FA\u307E\u308A\u306B\u306A\u3063\u3066\u3044\u305F)
-  const Lm = [], Lp = [], Ld = [];
+  const Lm = [], Lp = [], Ld = [], Ls = [];
   if (piecesOf) {
     // \u547C\u3073\u51FA\u3057\u5074\u304C\u540C\u3058\u30D5\u30EC\u30FC\u30E0\u3067\u96C6\u3081\u305F\u99D2\u306E\u5EA7\u6A19\u3092\u4F7F\u3046\u3002\u76E4\u9762\u5168\u4F53(\u6570\u4E07\u30DE\u30B9)\u306E\u8D70\u67FB\u3092\u7701\u304F\u3002
     for (const m of movers) {
@@ -750,7 +750,7 @@ function resolveSimultaneousMarch(W, movers, piecesOf) {
         const p = cells.get(k);
         if (!p || p.owner !== id) continue;
         cells.delete(k);
-        Lm.push(m); Lp.push(p); Ld.push(K(x + dx, y + dy));
+        Lm.push(m); Lp.push(p); Ld.push(K(x + dx, y + dy)); Ls.push(k);
       }
     }
   } else {
@@ -761,13 +761,44 @@ function resolveSimultaneousMarch(W, movers, piecesOf) {
       if (!m) continue;
       const ci = k.indexOf(",");
       liftedKeys.push(k);
-      Lm.push(m); Lp.push(p); Ld.push(K(+k.slice(0, ci) + m.dx, +k.slice(ci + 1) + m.dy));
+      Lm.push(m); Lp.push(p); Ld.push(K(+k.slice(0, ci) + m.dx, +k.slice(ci + 1) + m.dy)); Ls.push(k);
     }
     for (const k of liftedKeys) cells.delete(k);
+  }
+  // 隣り合った敵の駒どうしが、互いのマスへ同時に進む「すれ違い」は、正面衝突として扱う(どちらか一方が踏み負ける)。
+  // 以前はすり抜けて入れ替わるだけだったので、×32の王どうしが隣で入れ替わり続け、いつまでも決着がつかなかった。
+  // 逆向きに進む軍の組があるときだけ調べる。
+  let gone = null;
+  const opp = new Set();
+  for (let a = 0; a < movers.length; a++) {
+    for (let b = a + 1; b < movers.length; b++) {
+      if (movers[a].dx === -movers[b].dx && movers[a].dy === -movers[b].dy) { opp.add(movers[a]); opp.add(movers[b]); }
+    }
+  }
+  if (opp.size) {
+    const fromIdx = new Map();
+    for (let i = 0; i < Ls.length; i++) if (opp.has(Lm[i])) fromIdx.set(Ls[i], i);
+    const wOf = (ar) => (0.35 + (ar.skill == null ? 0.6 : ar.skill)) * (1 + Math.min(2.5, (ar.kills || 0) * 0.05));
+    for (let i = 0; i < Ld.length; i++) {
+      if (!opp.has(Lm[i])) continue;
+      const j = fromIdx.get(Ld[i]);
+      if (j === undefined || j <= i || Ld[j] !== Ls[i] || Lm[j].army === Lm[i].army) continue;
+      if (gone && (gone.has(i) || gone.has(j))) continue;
+      const wi = wOf(Lm[i].army), wj = wOf(Lm[j].army);
+      const win = Math.random() * (wi + wj) < wi ? i : j, lose = win === i ? j : i;
+      (gone || (gone = new Set())).add(lose);
+      const winArmy = Lm[win].army, loserArmy = Lm[lose].army, lp = Lp[lose];
+      ev.collisions.push({ winner: winArmy, loser: loserArmy, piece: lp });
+      if (lp.t === "K") {
+        ev.kingsKilled.push({ id: loserArmy.id, by: winArmy.id });
+        addKillGrowth(winArmy, loserArmy.kills || 0);
+      }
+    }
   }
   // \u884C\u304D\u5148\u3054\u3068\u306B\u307E\u3068\u3081\u308B\u3002\u307B\u3068\u3093\u3069\u306E\u30DE\u30B9\u306F1\u679A\u3057\u304B\u6765\u306A\u3044\u306E\u3067\u756A\u53F7\u3092\u305D\u306E\u307E\u307E\u6301\u3061\u3001\u885D\u7A81\u3057\u305F\u30DE\u30B9\u3060\u3051\u914D\u5217\u306B\u3059\u308B\u3002
   const byDest = /* @__PURE__ */ new Map();
   for (let i = 0; i < Ld.length; i++) {
+    if (gone !== null && gone.has(i)) continue;
     const dk = Ld[i];
     const cur = byDest.get(dk);
     if (cur === undefined) byDest.set(dk, i);
