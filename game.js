@@ -6,7 +6,9 @@ const MAP_W = 480, MAP_H = 480;
 const ZONE_R_BASE = 4;
 const MOVE_COOLDOWN = 5e3;
 const MARCH_INTERVAL = 15e3;
-const MARCH_TICK_UNIT = MARCH_INTERVAL / 16; // \u6700\u5C0F\u5237\u65B0\u5358\u4F4D(0.9375\u79D2)\u3002\u901A\u5E38\u306F16\u30E6\u30CB\u30C3\u30C8\u306716\u500D\u901F\u306F1\u30E6\u30CB\u30C3\u30C8\u3054\u3068\u306B\u9032\u8ECD\u3002
+const MARCH_TICK_UNIT = MARCH_INTERVAL / 32; // 最小刻み(0.46875秒)。等倍は32単位、32倍速は1単位ごとに進軍。
+// 配置駒が減る間隔(ミリ秒)。4倍は10秒、16倍は1秒、32倍は0.5秒。
+function speedDecayInterval(m) { return m >= 32 ? 500 : m >= 16 ? 1000 : 10000; }
 function marchCountdown(army, t, anchor) {
   const interval = MARCH_INTERVAL / (army && army.speedMult ? army.speedMult : 1);
   return Math.max(0, interval - (t - anchor) % interval) / 1e3;
@@ -1376,10 +1378,9 @@ function updateWorld(W2) {
     // \u524D\u56DE\u51E6\u7406\u3057\u305F\u6642\u70B9\u304B\u3089\u300C\u533A\u5207\u308A\u3092\u307E\u305F\u3044\u3060\u304B\u300D\u3067\u5224\u5B9A\u3059\u308B\u3002\u30D5\u30EC\u30FC\u30E0\u304C\u8A70\u307E\u3063\u3066\u5358\u4F4D\u6642\u9593\u3092\u98DB\u3070\u3057\u3066\u3082
     // 15\u79D2\u306E\u4E00\u6589\u9032\u8ECD\u3092\u53D6\u308A\u3053\u307C\u3055\u305A\u3001\u9045\u308C\u3092\u53D6\u308A\u623B\u3059\u305F\u3081\u306E\u9023\u7D9A\u9032\u8ECD\u3082\u3057\u306A\u3044\u3002
     const crossed = (div) => Math.floor(uTick / div) > Math.floor(prevU / div);
-    const isFullTick = crossed(16);
-    // \u7B49\u500D\u306F16\u5358\u4F4D(15\u79D2)\u30014\u500D\u901F\u306F4\u5358\u4F4D(3.75\u79D2)\u300116\u500D\u901F\u306F\u6BCE\u5358\u4F4D(0.9375\u79D2)\u3054\u3068\u306B\u9032\u8ECD\u3002
+    const isFullTick = crossed(32); // 等倍は32単位(15秒)、4倍速は8単位、16倍速は2単位、32倍速は毎単位
     // \u5168\u8ECD\u304C\u540C\u3058marchAnchor\u57FA\u6E96\u306A\u306E\u3067\u3001\u4F55\u500D\u901F\u3067\u3082\u5FC5\u305A15\u79D2\u7D44\u3068\u6B69\u8ABF\u304C\u5408\u3046\u3002
-    const due = W2.armies.filter((a) => a.alive && crossed(16 / (a.speedMult || 1)));
+    const due = W2.armies.filter((a) => a.alive && crossed(32 / (a.speedMult || 1)));
     if (due.length) {
       const byOwner = new Map(due.map((a) => [a.id, []]));
       for (const [k, p] of W2.cells) {
@@ -1415,8 +1416,8 @@ function updateWorld(W2) {
       const movers = [];
       for (const a of due) {
         const mine = byOwner.get(a.id) || [];
-        // \u914D\u7F6E\u99D2\u304C\u738B\u3060\u3051\u306B\u306A\u3063\u305F\u8ECD\u306F\u500D\u901F\u3067\u304D\u306A\u3044\u3002\u500D\u901F\u3076\u3093\u306E\u4E00\u6B69\u306F\u53D6\u308A\u6D88\u3057\u3066\u901A\u5E38\u306E\u6B69\u8ABF\u306B\u623B\u3059\u3002
-        if ((a.speedMult || 1) > 1 && mine.length <= 1) {
+        // 人が動かす軍は、王だけになっても倍速のまま進める(AIの軍だけ倍速をやめる)
+        if ((a.speedMult || 1) > 1 && mine.length <= 1 && !a.human && a.id !== W2.playerId) {
           a.speedMult = 1;
           if (!isFullTick) continue;
         }
@@ -1458,12 +1459,12 @@ function updateWorld(W2) {
   }
   if (!W2.over) {
     // \u500D\u901F\u4E2D\u306E\u8ECD\u306F\u3001\u914D\u7F6E\u3057\u3066\u3044\u308B\u99D2(\u738B\u4EE5\u5916)\u306E\u6570\u30920.9\u500D(\u5C0F\u6570\u5207\u308A\u6368\u3066)\u306B\u6E1B\u3089\u3059\u3002
-    // 4\u500D\u901F\u306F10\u79D2\u3054\u3068\u300116\u500D\u901F\u306F1\u79D2\u3054\u3068\u3002\u6E1B\u3063\u305F\u99D2\u306F\u76E4\u304B\u3089\u6D88\u3048\u308B(\u6B8B\u9AB8\u306B\u3059\u308B\u3068\u81EA\u8ECD\u304C\u3059\u3050\u8E0F\u3093\u3067\u6301\u3061\u99D2\u306B\u56DE\u53CE\u3067\u304D\u3066\u3057\u307E\u3046)\u3002
+    // 4倍速は10秒ごと、16倍速は1秒ごと、32倍速は0.5秒ごと。減った駒は盤から消える(残骸にすると自軍がすぐ踏んで持ち駒に回収できてしまう)。
     let dueDecay = null;
     for (const a of W2.armies) {
       const m = a.speedMult || 1;
       if (!a.alive || m <= 1) continue;
-      const interval = m >= 16 ? 1000 : 10000;
+      const interval = speedDecayInterval(m);
       const pending = a.decayNext || 0;
       if (a.decayMult !== m || pending <= t - interval) {
         // \u500D\u7387\u3092\u5909\u3048\u305F/\u3057\u3070\u3089\u304F\u7B49\u500D\u3060\u3063\u305F \u2192 1\u9593\u9694\u3076\u3093\u5F85\u3063\u3066\u304B\u3089\u6E1B\u3089\u3057\u59CB\u3081\u308B(\u9045\u308C\u3092\u53D6\u308A\u623B\u3059\u9023\u7D9A\u6E1B\u8870\u306F\u3057\u306A\u3044)\u3002
@@ -1490,6 +1491,7 @@ function updateWorld(W2) {
         const a = W2.armies[id];
         const keys = keysOf.get(id) || [];
         const n = keys.length;
+        if (n <= 0) continue; // 配置駒はもう無い(王だけで進軍中)
         const remove = n - Math.floor(n * 0.9);
         for (let i = 0; i < remove; i++) {
           const j = i + Math.floor(Math.random() * (n - i));
@@ -1498,7 +1500,8 @@ function updateWorld(W2) {
         }
         const left = n - remove;
         if (left <= 0) {
-          a.speedMult = 1;
+          // 配置駒が尽きた。AIの軍は等倍に戻す(人が動かす軍は王だけで倍速のまま進める)
+          if (!a.human && id !== W2.playerId) a.speedMult = 1;
         } else if (!a.human && id !== W2.playerId) {
           // AI\u306F\u99D2\u304C\u6E1B\u3063\u3066\u304D\u305F\u3089\u81EA\u5206\u3067\u901F\u5EA6\u3092\u843D\u3068\u3059(\u738B\u3060\u3051\u306B\u306A\u308B\u307E\u3067\u7206\u8D70\u3057\u306A\u3044)
           if (a.speedMult >= 16 && left < 12) a.speedMult = 4;
@@ -1632,13 +1635,8 @@ function applyGuestAction(W, army, action) {
     army.target = null;
     army.speedMult = 1; // 進軍を止めたら倍速も解除(クライアントと同じ扱い)
   } else if (action.type === "speed") {
-    const m = action.mult === 4 ? 4 : action.mult === 16 ? 16 : 1;
-    if (m > 1) {
-      if (!army.marchRel) return;              // 停止中は倍速にできない
-      let n = 0;
-      for (const p of W.cells.values()) if (p.owner === army.id && p.t !== "K") n++;
-      if (n <= 0) return;                      // 配置駒がないと倍速にできない
-    }
+    const m = [4, 16, 32].includes(action.mult) ? action.mult : 1;
+    if (m > 1 && !army.marchRel) return;       // 停止中は倍速にできない(王だけでも倍速にはできる)
     army.speedMult = m;
   }
 }

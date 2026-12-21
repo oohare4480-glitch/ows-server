@@ -90,13 +90,8 @@ function applyGuestAction(W, army, action) {
     army.target = null;
     army.speedMult = 1; // 進軍を止めたら倍速も解除(クライアントと同じ扱い)
   } else if (action.type === "speed") {
-    const m = action.mult === 4 ? 4 : action.mult === 16 ? 16 : 1;
-    if (m > 1) {
-      if (!army.marchRel) return;              // 停止中は倍速にできない
-      let n = 0;
-      for (const p of W.cells.values()) if (p.owner === army.id && p.t !== "K") n++;
-      if (n <= 0) return;                      // 配置駒がないと倍速にできない
-    }
+    const m = [4, 16, 32].includes(action.mult) ? action.mult : 1;
+    if (m > 1 && !army.marchRel) return;       // 停止中は倍速にできない(王だけでも倍速にはできる)
     army.speedMult = m;
   }
 }
